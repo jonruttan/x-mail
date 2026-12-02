@@ -8,6 +8,6 @@
 (requires-release "v0.63.0")
 
 ; Messages, MIME and the Maildir store.
-(requires-bundle "mail" "v0.1.0" "jonruttan/x-lib-mail")
+(requires-bundle "mail" "v0.3.0" "jonruttan/x-lib-mail")
 
 (entry run)
