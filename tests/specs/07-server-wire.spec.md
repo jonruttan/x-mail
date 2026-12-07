@@ -14,7 +14,8 @@ directory keeps the server's state image current across runs, written once
 per change: a boot from it is about 120 MB, one from source about 1.2 GB.
 The files are copies, not links, because the image's key walks the bundle's
 directory without following a link inside it, and an edit through one would
-leave the image as it was. The x that runs the suite, $X, runs the server.
+leave the image as it was. The x that runs the suite, $X, runs the server, from the directory
+`$X --share-dir` names: a checkout's x.sh finds its lib/ from there.
 
 ## the fixture
 
@@ -66,7 +67,7 @@ leave the image as it was. The x that runs the suite, $X, runs the server.
 ; a loopback port nothing listens on: bound, read and let go
 (def %sw-free-port
   (fn (_) (let ((l (Socket tcp-listen-on "127.0.0.1" 0))) (def p (Socket local-port l)) (Socket close l) p)))
-; whether the server's log says it stopped: an x error, or a line of its own
+; whether the server's log says it stopped: an x or engine error, or a line of its own
 ; other than a listener's; x's note that it is writing a state image is
 ; neither
 (def %sw-failed?
@@ -76,6 +77,7 @@ leave the image as it was. The x that runs the suite, $X, runs the server.
         (fn (_ l)
           (match
             ((Str8 starts? "Error" l) #t)
+            ((Str8 starts? "*** ERROR" l) #t)
             ((Str8 starts? "mail-server: " l) (null? (Str8 index-of " on 127.0.0.1:" l)))
             (#t #f)))
         (Str8 split "\n" (File read-all log))))))
@@ -84,7 +86,7 @@ leave the image as it was. The x that runs the suite, $X, runs the server.
   (fn (self port log)
     (def fd (guard (_ -1) (Socket tcp-connect "127.0.0.1" port)))
     (if (< fd 0)
-      (do (when (%sw-failed? log) (Err raise 'io "mail-server did not start" (File read-all log)))
+      (do (when (%sw-failed? log) (Err raise 'io (Str8 append "mail-server did not start: " (File read-all log))))
           (Sys usleep 200000)
           (Heap collect)
           (self port log))
@@ -99,7 +101,8 @@ leave the image as it was. The x that runs the suite, $X, runs the server.
     (def cmd
       (Str8 join " "
         (List append
-          (list "exec env" (%sw-q (Str8 append "X_BUNDLE_DIR=" %sw-bundles)) (%sw-q %sw-x)
+          (list "cd \"$(" (%sw-q %sw-x) "--share-dir)\" && exec env"
+                (%sw-q (Str8 append "X_BUNDLE_DIR=" %sw-bundles)) (%sw-q %sw-x)
                 "--allow-bundle-skew -l mail-server -- --host 127.0.0.1")
           (List map (fn (_ pp) (Str8 append "--" (first pp) " " (%number->str (rest pp)))) ports)
           args
