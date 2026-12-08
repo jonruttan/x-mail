@@ -1,9 +1,14 @@
 # x-mail
 
-A mail client for [x-lang](https://github.com/jonruttan/x-lang), written in x,
-on the `mail` library ([x-lib-mail](https://github.com/jonruttan/x-lib-mail)).
+A mail client and a mail server for [x-lang](https://github.com/jonruttan/x-lang),
+written in x, on the `mail` library ([x-lib-mail](https://github.com/jonruttan/x-lib-mail)).
 
-x-mail holds the bundle `mail-client`. It reads a local Maildir in three panes:
+x-mail holds two bundles: `mail-client`, declared by the root `bundle.xon`, and
+`mail-server`, declared by `server/bundle.xon`.
+
+## mail-client
+
+`mail-client` reads a local Maildir in three panes:
 the folders on the left, and on the right the folder's messages, newest first,
 over the selected message. A message opened has a tab of its own. This first
 version reads mail; it does not write, send or fetch it.
@@ -16,7 +21,7 @@ The Maildir is the operand, else `$MAILDIR`, else `~/Maildir`. A path that is
 not a Maildir (no `cur`, `new` and `tmp` in it) is reported and nothing is
 made. Folders are Maildir++ dot folders.
 
-## Keys
+### Keys
 
 | Keys | |
 |---|---|
@@ -36,10 +41,41 @@ made. Folders are Maildir++ dot folders.
 
 A message is marked seen when it is opened. The preview leaves it as it is.
 
+## mail-server
+
+`mail-server` takes mail for local users over SMTP and serves it over IMAP and
+POP3, from Maildirs under one directory.
+
+```sh
+x -l mail-server -- --smtp 2525 --imap 1143 --pop3 1110 --pem key.pem /srv/mail
+```
+
+`ROOT/USER` is a user's Maildir; its root is the INBOX. `ROOT/passwd` holds a
+line `USER:HASH` for each user who may log in, HASH a crypt(3) hash: `$6$`,
+`$5$`, `$1$` or the traditional DES one, as `openssl passwd -6` or
+`mkpasswd` makes them. The server reads the file and never writes it.
+
+| Option | |
+|---|---|
+| `--smtp PORT` | SMTP: messages for users under ROOT |
+| `--submission PORT` | SMTP submission: the same, after a login |
+| `--imap PORT`, `--pop3 PORT` | IMAP, POP3 |
+| `--tls-imap PORT`, `--tls-pop3 PORT` | IMAP, POP3 under TLS from the start |
+| `--host ADDR` | listen on this IPv4 address only |
+| `--pem FILE` | a key and its certificates: STARTTLS, STLS and TLS |
+| `--auth-in-clear` | offer logins with no TLS |
+
+A protocol listens only when its option names a port; there are no default
+ports. Logins are offered only under TLS unless `--auth-in-clear` is given.
+There is no relay: a recipient who is not a user under ROOT is refused. Each
+message is delivered with `Return-Path` and `Received` first. Each connection
+runs in a process of its own. The server runs in the foreground until it is
+stopped.
+
 ## Using it
 
-Installed under x's `bundles/` directory, with x-lib-mail installed the same
-way:
+Both bundles are installed under x's `bundles/` directory, with x-lib-mail
+installed the same way:
 
 ```sh
 make install

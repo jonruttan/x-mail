@@ -1,0 +1,17 @@
+; bundle.xon -- what the mail-server bundle is.
+;
+; x-mail ships two bundles: the root bundle.xon is mail-client's, this one is
+; mail-server's.  make install puts each in its own <share>/bundles/NAME, this
+; one with lib/mail-server only.
+
+(name "mail-server")
+
+; Helium: each module imports what it uses.
+(dialect he)
+
+(requires-release "v0.63.0")
+
+; SMTP, IMAP and POP3 sessions over Maildir stores.
+(requires-bundle "mail" "v0.3.0" "jonruttan/x-lib-mail")
+
+(entry run)

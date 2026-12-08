@@ -130,7 +130,11 @@ UTC and "now" is 25 Nov 2026 19:05.
                 "Hi.\n"))
 (spec-put root (list "Lists" "x") "1795000000.4.h" () (spec-message (list (pair "Subject" "x")) "x\n"))
 (def c (spec-client 14 60 root 1795633500 (list 'enter)))
-(def r (list (spec-screen c 14 60) (Maildir messages root (list "INBOX"))))
+; each entry's key, new? and flags: x-lib-mail after v0.2.0 adds INFO, whose
+; internal-date is the file's mtime
+(def r (list (spec-screen c 14 60)
+             (List map (fn (_ e) (list (first e) (first (rest e)) (first (rest (rest e)))))
+               (Maildir messages root (list "INBOX")))))
 (spec-rm root)
 (write r)
 ```
