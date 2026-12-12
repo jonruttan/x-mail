@@ -5,7 +5,7 @@
 ; Helium: each module imports what it uses.
 (dialect he)
 
-(requires-release "v0.68.0")
+(requires-release "v0.69.0")
 
 ; Messages, MIME and the Maildir store.
 (requires-bundle "mail" "v0.3.0" "jonruttan/x-lib-mail")
