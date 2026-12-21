@@ -9,13 +9,22 @@
 ; A configuration is an alist: (root . DIR), the users' Maildirs and passwd;
 ; (name . HOST), the name SMTP gives; (pem . TEXT), a key and its
 ; certificates, which turns on STARTTLS, STLS and TLS from the start; and
-; ('auth-in-clear), logins offered with no TLS.
+; ('auth-in-clear), logins offered with no TLS; (domains . NAMES), the mail
+; domains this server is for; and ('relay), mail for other domains taken
+; from users who logged in.
+;
+; With no domains, every address is local: its local part names a user, or
+; it is refused.  With domains, an address with no @ or at one of them is
+; local; any other is relayed, for a user who logged in and where ('relay)
+; is set, and refused otherwise.  A user who logged in sends as an address
+; at one of the domains whose local part is their name, and no other.
+; Relayed mail goes into the queue (mail-server/queue), one entry a domain,
+; and the sender (mail-server/relay) is woken to try it.
 ;
 ; A listener is (PROTOCOL . FD), FD listening: smtp and submission take
-; messages for users under ROOT, submission only after a login; imap and pop3
-; serve a user's Maildir after one; tls-imap and tls-pop3 are those under TLS
-; from the first byte.  There is no relay: a recipient is a local user or is
-; refused.
+; messages, submission only after a login; imap and pop3 serve a user's
+; Maildir after one; tls-imap and tls-pop3 are those under TLS from the
+; first byte.
 ;
 ; Each listener's accept loop runs in a process of its own, and each
 ; connection in a process its loop forks and does not wait for: the child
@@ -23,11 +32,10 @@
 ; and init reaps the session.
 (module mail-server/serve)
 
-(import x/core/doors char->int int+ int- int< int= str-byte-len str-byte-sub)
+(import x/core/doors char->int int+ int- int< int= str-byte-len str-byte-ref str-byte-sub)
 (import x/type/assoc)
 (import x/sys/posix)
 (import x/sys/socket)
-(import x/sys/date)
 (import x/net/tls13)
 (import mail/maildir)
 (import mail/wire)
@@ -35,6 +43,8 @@
 (import mail/imap)
 (import mail/pop3)
 (import mail-server/users users-check users-store users-local)
+(import mail-server/date server-date)
+(import mail-server/queue queue-add! queue-wake!)
 
 (def %opt (fn (_ key cfg) (let ((p (Assoc find key cfg))) (if (null? p) () (rest p)))))
 
@@ -46,51 +56,103 @@
 
 ; --- delivery
 
-(def %two (fn (_ n) (if (int< n 10) (Str8 str "0" n) (Str8 str n))))
-
-(def %nth (fn (_ l i) (if (int= i 0) (first l) (%nth (rest l) (int- i 1)))))
-
-; Unix seconds as an RFC 5322 3.3 date-time in UTC: "Wed, 02 Dec 2026
-; 10:00:00 +0000".
-(def server-date
-  (fn (_ secs)
-    (def d (Date from-unix secs))
-    (def at (fn (_ k) (Assoc get k d)))
-    (Str8 str (%nth (list "Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (at (lit wday))) ", "
-              (%two (at (lit day))) " "
-              (%nth (list "Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec") (int- (at (lit month)) 1)) " "
-              (at (lit year)) " "
-              (%two (at (lit hour))) ":" (%two (at (lit minute))) ":" (%two (at (lit second))) " +0000")))
-
-; The trace fields delivery puts first (RFC 5321 4.4): Return-Path with the
-; sender, and Received with the client's hello name and address, this
-; server's name, the protocol as RFC 3848 names it -- ESMTP, S under TLS, A
-; after a login -- and the time.
-(def server-trace
-  (fn (_ from info peer name secs)
+; The Received field (RFC 5321 4.4): the client's hello name and address,
+; this server's name, the protocol as RFC 3848 names it -- ESMTP, S under
+; TLS, A after a login -- and the time.
+(def server-received
+  (fn (_ info peer name secs)
     (def tls? (%opt (lit tls) info))
     (def user (%opt (lit user) info))
     (def with (Str8 append "ESMTP" (if tls? "S" "") (if (null? user) "" "A")))
-    (Str8 str "Return-Path: <" from ">\n"
-              "Received: from " (%opt (lit hello) info)
+    (Str8 str "Received: from " (%opt (lit hello) info)
               (if (null? peer) "" (Str8 str " ([" (first peer) "])"))
               "\n\tby " name " with " with "; " (server-date secs) "\n")))
 
-; Each recipient's copy, the trace first and the line ends LF, into the INBOX
-; of the user the address is for.
+; The trace fields final delivery puts first: Return-Path with the sender,
+; then Received.
+(def server-trace
+  (fn (_ from info peer name secs)
+    (Str8 append "Return-Path: <" from ">\n" (server-received info peer name secs))))
+
+; --- local and remote
+
+; The domain of ADDRESS, after its last @, or nil where it has none.
+(def server-domain
+  (fn (_ address)
+    (let go ((i (int- (str-byte-len address) 1)))
+      (match
+        ((int< i 0) ())
+        ((int= (char->int (str-byte-ref address i)) 64) (str-byte-sub address (int+ i 1) (int- (str-byte-len address) (int+ i 1))))
+        (#t (go (int- i 1)))))))
+
+(def %ours? (fn (_ cfg domain) (List any? (fn (_ d) (Str8 ci=? d domain)) (%opt (lit domains) cfg))))
+
+; Whether ADDRESS is for this server: always with no domains, else when it
+; has no @ or its domain is one of them, case ignored.
+(def server-local?
+  (fn (_ cfg address)
+    (if (null? (%opt (lit domains) cfg)) #t
+      (let ((d (server-domain address))) (if (null? d) #t (%ours? cfg d))))))
+
+; Whether the user who logged in, USER, may send as FROM: an address at one
+; of the domains whose local part is USER.
+(def server-sender?
+  (fn (_ cfg from user)
+    (def d (server-domain from))
+    (if (null? d) #f
+      (if (%ours? cfg d)
+        (str=? (str-byte-sub from 0 (int- (str-byte-len from) (int+ (str-byte-len d) 1))) user)
+        #f))))
+
+; Whether to take the recipient ADDRESS, for the user who logged in, USER.
+(def server-recipient?
+  (fn (_ cfg address user)
+    (if (server-local? cfg address)
+      (not (null? (users-local (%opt (lit root) cfg) address)))
+      (if (%flag? (lit relay) cfg) (not (null? user)) #f))))
+
+; --- delivery
+
+; The recipients at each domain, each (DOMAIN ADDRESS ...), the domains
+; in lower case and in the order they first came.
+(def %by-domain
+  (fn (_ addresses)
+    (List reverse
+      (List fold
+        (fn (_ acc a)
+          (def d (Str8 downcase (server-domain a)))
+          (if (List any? (fn (_ g) (str=? (first g) d)) acc)
+            (List map (fn (_ g) (if (str=? (first g) d) (List append g (list a)) g)) acc)
+            (pair (list d a) acc)))
+        () addresses))))
+
+; Each local recipient's copy, the trace first and the line ends LF, into
+; the INBOX of the user the address is for; the others into the queue, one
+; entry a domain, and the sender woken.
 (def server-deliver
   (fn (_ cfg peer)
     (fn (_ from recipients text info)
       (def root (%opt (lit root) cfg))
-      (def message
-        (Str8 append (server-trace from info peer (%opt (lit name) cfg) (Sys now))
-                     (Str8 replace "\r\n" "\n" text)))
+      (def now (Sys now))
+      (def received (server-received info peer (%opt (lit name) cfg) now))
+      (def body (Str8 replace "\r\n" "\n" text))
+      (def local (List filter (fn (_ a) (server-local? cfg a)) recipients))
+      (def remote (List filter (fn (_ a) (not (server-local? cfg a))) recipients))
       (List for-each
         (fn (_ address)
           (let ((user (users-local root address)))
             (when (null? user) (Err raise (lit value) "mail-server: no such user" address))
-            (Maildir deliver (users-store root user) (list "INBOX") message)))
-        recipients))))
+            (Maildir deliver (users-store root user) (list "INBOX")
+              (Str8 append "Return-Path: <" from ">\n" received body))))
+        local)
+      (List for-each
+        (fn (_ group)
+          (queue-add! root
+            (list (pair (lit from) from) (pair (lit user) (%opt (lit user) info)) (pair (lit domain) (first group))
+                  (pair (lit to) (rest group)) (pair (lit first) now) (pair (lit next) now) (pair (lit tries) 0))
+            (Str8 append received body)))
+        (%by-domain remote))
+      (unless (null? remote) (queue-wake! root)))))
 
 ; --- sessions
 
@@ -114,8 +176,12 @@
     (List append
       (list (pair (lit name) (%opt (lit name) cfg))
             (pair (lit deliver) (server-deliver cfg peer))
-            (pair (lit rcpt) (fn (_ address user) (not (null? (users-local root address)))))
+            (pair (lit rcpt) (fn (_ address user) (server-recipient? cfg address user)))
             (pair (lit auth) (fn (_ user password) (users-check root user password))))
+      ; a sender from anywhere where no one logged in; a user's own address
+      ; where one did
+      (if (null? (%opt (lit domains) cfg)) ()
+        (list (pair (lit mail) (fn (_ from user) (if (null? user) #t (server-sender? cfg from user))))))
       (%pem cfg) (%clear cfg)
       (if submit? (list (list (lit require-auth))) ()))))
 
@@ -179,4 +245,5 @@
     (List for-each (fn (_ pid) (when (int< 0 pid) (Sys wait pid))) pids)
     0))
 
-(provide mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(provide mail-server/serve server-received server-trace server-domain server-local? server-sender? server-recipient?
+         server-deliver server-session server-accept server-start)

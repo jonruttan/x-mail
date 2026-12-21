@@ -22,7 +22,7 @@ leave the image as it was. The x that runs the suite, $X, runs the server, from 
 ### a key for the run, a root with ann, the bundles, and a server for each case
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (import x/sys/socket)
 (import x/sys/posix)
 (import x/sys/proc)
@@ -128,7 +128,7 @@ leave the image as it was. The x that runs the suite, $X, runs the server, from 
 ### SMTP delivers to ann and refuses another recipient; POP3 then reads the message with its trace
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%sw-root))
 (def r
   (%sw-run root (list "--auth-in-clear") (list "smtp" "pop3")
@@ -154,7 +154,7 @@ r
 ### submission: STARTTLS, then a login, then a message for ann
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%sw-root))
 (def r
   (%sw-run root (list "--pem" (%sw-q %sw-pem-file)) (list "submission")
@@ -177,7 +177,7 @@ r
 ### POP3 under TLS from the start
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%sw-root))
 (def r
   (%sw-run root (list "--pem" (%sw-q %sw-pem-file)) (list "tls-pop3")
