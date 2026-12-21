@@ -11,7 +11,7 @@ first word, a tagged IMAP reply by its tag and status.
 ### a server root with ann, whose password is pw, and a configuration over it
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (import x/sys/file)
 (import x/codec/crypt)
 (import mail/maildir)
@@ -45,7 +45,8 @@ first word, a tagged IMAP reply by its tag and status.
 ### RFC 5322 date-times in UTC
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
+(import mail-server/date server-date)
 (List map server-date (list 0 31536000 1000000000))
 ```
 ---
@@ -54,7 +55,7 @@ first word, a tagged IMAP reply by its tag and status.
 ### Return-Path and Received; ESMTP, S under TLS, A after a login; no address when none is known
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def show (fn (_ t) (Str8 split "\n" (Str8 replace "\t" "<TAB>" t))))
 (list
   (show (server-trace "a@x" (list (pair 'hello "c.example") (pair 'tls #f) (pair 'user ())) (pair "127.0.0.1" 4000) "mx" 0))
@@ -68,7 +69,7 @@ first word, a tagged IMAP reply by its tag and status.
 ### a message for ann goes to her INBOX with the trace first and LF line ends; a recipient who is not a user is refused
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%ss-root))
 (def words
   (%ss-words 'smtp
@@ -91,7 +92,7 @@ r
 ### submission refuses MAIL before a login
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%ss-root))
 (def r (%ss-words 'submission "HELO c.example\r\nMAIL FROM:<a@x>\r\nQUIT\r\n" (%ss-cfg root)))
 (spec-rm root)
@@ -105,7 +106,7 @@ r
 ### in the clear when asked: the right password logs in, a wrong one does not
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%ss-root))
 (def r (list (%ss-words 'pop3 "USER ann\r\nPASS pw\r\nSTAT\r\nQUIT\r\n" (%ss-cfg root (list 'auth-in-clear)))
              (%ss-words 'pop3 "USER ann\r\nPASS px\r\nQUIT\r\n" (%ss-cfg root (list 'auth-in-clear)))))
@@ -118,7 +119,7 @@ r
 ### with no TLS and no auth-in-clear there is no login
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%ss-root))
 (def r (%ss-words 'pop3 "USER ann\r\nPASS pw\r\nQUIT\r\n" (%ss-cfg root)))
 (spec-rm root)
@@ -132,7 +133,7 @@ r
 ### LOGIN in the clear when asked: the right password, then a wrong one
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (def root (%ss-root))
 (def r (list (%ss-tagged "a1 LOGIN ann pw\r\na2 LOGOUT\r\n" (%ss-cfg root (list 'auth-in-clear)))
              (%ss-tagged "a1 LOGIN ann px\r\na2 LOGOUT\r\n" (%ss-cfg root (list 'auth-in-clear)))))
@@ -147,7 +148,7 @@ r
 ### a protocol the server does not have raises
 
 ```x
-(import mail-server/serve server-date server-trace server-deliver server-session server-accept server-start)
+(import mail-server/serve server-trace server-deliver server-session server-accept server-start)
 (guard (e (Err label e)) (server-session 'gopher (Wire script "") (%ss-cfg "/tmp") ()))
 ```
 ---

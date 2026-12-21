@@ -64,13 +64,26 @@ line `USER:HASH` for each user who may log in, HASH a crypt(3) hash: `$6$`,
 | `--host ADDR` | listen on this IPv4 address only |
 | `--pem FILE` | a key and its certificates: STARTTLS, STLS and TLS |
 | `--auth-in-clear` | offer logins with no TLS |
+| `--domain NAME` | a mail domain the server is for; may be given again |
+| `--relay` | send users' mail for other domains on; needs `--domain` |
 
 A protocol listens only when its option names a port; there are no default
 ports. Logins are offered only under TLS unless `--auth-in-clear` is given.
-There is no relay: a recipient who is not a user under ROOT is refused. Each
-message is delivered with `Return-Path` and `Received` first. Each connection
-runs in a process of its own. The server runs in the foreground until it is
-stopped.
+Each message is delivered with `Return-Path` and `Received` first. Each
+connection runs in a process of its own. The server runs in the foreground
+until it is stopped.
+
+With no `--domain`, every recipient is local: one who is not a user under
+ROOT is refused. With `--domain`, an address with no `@` or at one of the
+domains is local, and a user who logs in may send only as their own name at
+one of them. Mail for any other domain is taken only from a user who logged
+in, and only with `--relay`; otherwise it is refused.
+
+Relayed mail waits in `ROOT/.queue` and goes to the domain's mail exchangers,
+using STARTTLS where they offer it, without checking the certificate. A
+message that cannot go yet is tried again every 30 minutes and given up
+after 5 days. When it fails for good, the sender gets a delivery report in
+their INBOX.
 
 ## Using it
 

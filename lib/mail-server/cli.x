@@ -20,6 +20,7 @@
 (import x/sys/opts)
 (import x/sys/socket)
 (import mail-server/serve server-start)
+(import mail-server/relay relay-run)
 
 (def server-version "0.1.0")
 
@@ -44,6 +45,8 @@
           (Opts arg "--host" "ADDR" "Listen on this IPv4 address only")
           (Opts arg "--pem" "FILE" "A key and its certificates: STARTTLS, STLS and TLS")
           (Opts flag "--auth-in-clear" "Offer logins without TLS")
+          (Opts arg "--domain" "NAME" "A mail domain this server is for; may be given again")
+          (Opts flag "--relay" "Send users' mail for other domains on (needs --domain)")
           (Opts flag "-V" "--version" "Print the version and exit")
           (Opts flag "-h" "--help" "Print this help and exit"))
     (pair (lit help) #f)))
@@ -83,19 +86,28 @@
       ((null? wanted) "no protocol given: --smtp, --submission, --imap, --pop3, --tls-imap or --tls-pop3")
       ((not (null? bad)) (Str8 append "not a port: " (Opts value opts (first (rest (first bad))))))
       ((if tls? (not (Opts on? opts "--pem")) #f) "TLS from the start needs --pem")
+      ((if (Opts on? opts "--relay") (null? (Opts values opts "--domain")) #f) "--relay needs --domain")
       (#t ()))))
 
 (def %hostname (fn (_) (guard (_ "localhost") (Sys gethostname))))
 
 ; The configuration serve takes, from OPTS: the root, the name, the PEM text,
-; and logins in the clear.
+; logins in the clear, the domains, and the relay.
 (def server-config
   (fn (_ opts)
     (List append
       (list (pair (lit root) (first (Opts operands opts)))
             (pair (lit name) (%hostname)))
       (if (Opts on? opts "--pem") (list (pair (lit pem) (File read-all (Opts value opts "--pem")))) ())
-      (if (Opts on? opts "--auth-in-clear") (list (list (lit auth-in-clear))) ()))))
+      (if (Opts on? opts "--auth-in-clear") (list (list (lit auth-in-clear))) ())
+      (if (null? (Opts values opts "--domain")) () (list (pair (lit domains) (Opts values opts "--domain"))))
+      (if (Opts on? opts "--relay") (list (list (lit relay))) ()))))
+
+; With ('relay), the sender's process (mail-server/relay), not waited for.
+(def %relay!
+  (fn (_ cfg)
+    (when (List any? (fn (_ o) (if (pair? o) (eq? (first o) (lit relay)) #f)) cfg)
+      (when (int= (Sys fork) 0) (do (relay-run cfg) (Sys exit 0))))))
 
 ; Open a listener (PROTOCOL . FD) for each wanted one.
 (def %listen
@@ -120,7 +132,7 @@
       ((not (null? (server-problem opts)))
         (do (%say 2 (Str8 append "mail-server: " (server-problem opts) "\n")) 2))
       (#t
-        (let ((failed (guard (e e) (do (server-start (server-config opts) (%listen opts)) ()))))
+        (let ((failed (guard (e e) (do (def cfg (server-config opts)) (def ls (%listen opts)) (%relay! cfg) (server-start cfg ls) ()))))
           (if (null? failed) 0
             (do (%say 2 (Str8 append "mail-server: " (%err-text failed) "\n")) 1)))))))
 

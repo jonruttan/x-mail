@@ -40,12 +40,14 @@ configuration the listeners take.
              (problem root)
              (problem "--imap" "x" root)
              (problem "--tls-imap" "993" root)
-             (problem "--imap" "1143" "--tls-pop3" "1995" "--pem" "k.pem" root)))
+             (problem "--imap" "1143" "--tls-pop3" "1995" "--pem" "k.pem" root)
+             (problem "--smtp" "2525" "--relay" root)
+             (problem "--smtp" "2525" "--relay" "--domain" "a.example" root)))
 (spec-rm root)
 r
 ```
 ---
-    ("no ROOT given" "one ROOT only" "not a directory: /no/such/root" "no protocol given: --smtp, --submission, --imap, --pop3, --tls-imap or --tls-pop3" "not a port: x" "TLS from the start needs --pem" ())
+    ("no ROOT given" "one ROOT only" "not a directory: /no/such/root" "no protocol given: --smtp, --submission, --imap, --pop3, --tls-imap or --tls-pop3" "not a port: x" "TLS from the start needs --pem" () "--relay needs --domain" ())
 
 ### the configuration: the root, a name, logins in the clear when asked
 
@@ -60,6 +62,20 @@ r
 ```
 ---
     ("/r" #t #t ())
+
+### the configuration: each --domain in order, and the relay when asked
+
+```x
+(import x/sys/opts)
+(import x/type/assoc)
+(import mail-server/cli server-main server-options server-port server-wanted server-problem server-config)
+(def relay? (fn (_ cfg) (List any? (fn (_ o) (if (pair? o) (eq? (first o) 'relay) #f)) cfg)))
+(def a (server-config (Opts parse server-options (list "--smtp" "2525" "--domain" "a.example" "--domain" "B.example" "--relay" "/r"))))
+(def b (server-config (Opts parse server-options (list "--smtp" "2525" "/r"))))
+(list (rest (Assoc find 'domains a)) (relay? a) (Assoc find 'domains b) (relay? b))
+```
+---
+    (("a.example" "B.example") #t () #f)
 
 ### -V prints the version, an unknown option and a refused line are 2
 
