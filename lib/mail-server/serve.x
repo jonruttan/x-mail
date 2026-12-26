@@ -11,7 +11,8 @@
 ; certificates, which turns on STARTTLS, STLS and TLS from the start; and
 ; ('auth-in-clear), logins offered with no TLS; (domains . NAMES), the mail
 ; domains this server is for; and ('relay), mail for other domains taken
-; from users who logged in.
+; from users who logged in; (dkim . (SELECTOR . KEY)), the key relayed mail
+; is signed with (mail/dkim), as X509 private-key reads it.
 ;
 ; With no domains, every address is local: its local part names a user, or
 ; it is refused.  With domains, an address with no @ or at one of them is
@@ -42,6 +43,8 @@
 (import mail/smtp)
 (import mail/imap)
 (import mail/pop3)
+(import mail/message)
+(import mail/dkim)
 (import mail-server/users users-check users-store users-local)
 (import mail-server/date server-date)
 (import mail-server/queue queue-add! queue-wake!)
@@ -126,9 +129,37 @@
             (pair (list d a) acc)))
         () addresses))))
 
+; --- signing
+
+; The domain mail is signed for: the From field's domain where it is one of
+; ours, so that DMARC finds the two aligned (RFC 7489 3.1.1), else the
+; envelope sender's where that is ours; nil for neither.  A header that does
+; not parse has no From.
+(def server-dkim-domain
+  (fn (_ cfg from text)
+    (def header
+      (guard (e (if (if (Err err? e) (eq? (Err label e) (lit value)) #f) () (error e)))
+        (let ((v (Message field (Message parse text) "From")))
+          (if (null? v) () (Message addresses v)))))
+    (def d (if (null? header) () (server-domain (rest (first header)))))
+    (match ((if (null? d) #f (%ours? cfg d)) (Str8 downcase d))
+           ((let ((e (server-domain from))) (if (null? e) #f (%ours? cfg e))) (Str8 downcase (server-domain from)))
+           (#t ()))))
+
+; The DKIM-Signature field for relayed mail, LF line ends, or "" where there
+; is no key, no domain to sign for, or a header the signer cannot read.
+(def server-sign
+  (fn (_ cfg from text)
+    (def dkim (%opt (lit dkim) cfg))
+    (def domain (if (null? dkim) () (server-dkim-domain cfg from text)))
+    (if (null? domain) ""
+      (guard (e (if (if (Err err? e) (eq? (Err label e) (lit value)) #f) "" (error e)))
+        (Str8 replace "\r\n" "\n"
+          (Dkim sign text (list (pair (lit domain) domain) (pair (lit selector) (first dkim)) (pair (lit key) (rest dkim)))))))))
+
 ; Each local recipient's copy, the trace first and the line ends LF, into
 ; the INBOX of the user the address is for; the others into the queue, one
-; entry a domain, and the sender woken.
+; entry a domain, signed once where there is a key, and the sender woken.
 (def server-deliver
   (fn (_ cfg peer)
     (fn (_ from recipients text info)
@@ -138,6 +169,7 @@
       (def body (Str8 replace "\r\n" "\n" text))
       (def local (List filter (fn (_ a) (server-local? cfg a)) recipients))
       (def remote (List filter (fn (_ a) (not (server-local? cfg a))) recipients))
+      (def signature (if (null? remote) "" (server-sign cfg from body)))
       (List for-each
         (fn (_ address)
           (let ((user (users-local root address)))
@@ -150,7 +182,7 @@
           (queue-add! root
             (list (pair (lit from) from) (pair (lit user) (%opt (lit user) info)) (pair (lit domain) (first group))
                   (pair (lit to) (rest group)) (pair (lit first) now) (pair (lit next) now) (pair (lit tries) 0))
-            (Str8 append received body)))
+            (Str8 append received signature body)))
         (%by-domain remote))
       (unless (null? remote) (queue-wake! root)))))
 
@@ -245,5 +277,5 @@
     (List for-each (fn (_ pid) (when (int< 0 pid) (Sys wait pid))) pids)
     0))
 
-(provide mail-server/serve server-received server-trace server-domain server-local? server-sender? server-recipient?
+(provide mail-server/serve server-received server-trace server-domain server-local? server-sender? server-recipient? server-dkim-domain server-sign
          server-deliver server-session server-accept server-start)
