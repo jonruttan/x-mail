@@ -379,6 +379,55 @@ r
 ---
     (() ("Status: 5.1.10"))
 
+## signing
+
+### the domain signed for: the From field's where it is ours, else the envelope sender's, else none
+
+```x
+(import mail-server/serve server-dkim-domain server-sign)
+(def cfg (list (pair 'domains (list "here.example"))))
+(list (server-dkim-domain cfg "ann@here.example" "From: Ann <ann@HERE.example>\n\nx\n")
+      (server-dkim-domain cfg "ann@here.example" "From: x@else.example\n\nx\n")
+      (server-dkim-domain cfg "x@else.example" "From: y@else.example\n\nx\n")
+      (server-dkim-domain cfg "ann@here.example" "no colon here\n\nx\n")
+      (server-sign cfg "ann@here.example" "From: ann@here.example\n\nx\n"))
+```
+---
+    ("here.example" "here.example" () "here.example" "")
+
+### with a key, relayed mail is signed once as it is queued; the exchanger's copy checks under the key's record
+
+```x
+(import mail/dkim)
+(import x/net/x509)
+(def root (%rl-root "ann"))
+(def there (%rl-root "bob"))
+(def dns (%rl-dns %rl-there))
+(def mx (%rl-mx-server there ()))
+(def key (X509 private-key (File read-all (Str8 append %rl-dir "/rsa.key"))))
+(def cfg (List append (%rl-cfg root dns mx) (list (pair 'dkim (pair "mail" key)))))
+(queue-ready! root)
+(def r (guard (e (list (Err label e) (Err text e)))
+  (do ((server-deliver cfg (pair "127.0.0.1" 4000))
+        "ann@here.example" (list "ann@here.example" "bob@there.example")
+        "From: Ann <ann@here.example>\r\nTo: bob@there.example\r\nSubject: hi\r\n\r\nbody\r\n"
+        (list (pair 'hello "c") (pair 'tls #f) (pair 'user "ann")))
+      (def tried (relay-scan! cfg (Sys now)))
+      (def got (first (%rl-inbox there "bob")))
+      (list tried
+            (List length (%rl-lines-led got (list "DKIM-Signature")))
+            (%rl-has? got "d=here.example;") (%rl-has? got "s=mail;")
+            (Dkim verify got (Dkim record key))
+            (List length (%rl-lines-led (first (%rl-inbox root "ann")) (list "DKIM-Signature")))))))
+(%rl-stop mx)
+(%rl-stop dns)
+(spec-rm root)
+(spec-rm there)
+r
+```
+---
+    (1 1 #t #t #t 0)
+
 ## the notice
 
 ### RFC 3464: a report of the delivery status, the recipient's reply as its diagnostic, the message's header
