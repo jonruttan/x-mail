@@ -10,8 +10,9 @@ x-mail holds two bundles: `mail-client`, declared by the root `bundle.xon`, and
 
 `mail-client` reads a local Maildir in three panes:
 the folders on the left, and on the right the folder's messages, newest first,
-over the selected message. A message opened has a tab of its own. This first
-version reads mail; it does not write, send or fetch it.
+over the selected message. A message opened has a tab of its own. It reads
+mail and sends a message written elsewhere; it does not yet write or fetch
+mail.
 
 ```sh
 x -l mail-client -- ~/Maildir
@@ -20,6 +21,35 @@ x -l mail-client -- ~/Maildir
 The Maildir is the operand, else `$MAILDIR`, else `~/Maildir`. A path that is
 not a Maildir (no `cur`, `new` and `tmp` in it) is reported and nothing is
 made. Folders are Maildir++ dot folders.
+
+### Sending
+
+```sh
+x -l mail-client -- --send message.eml
+```
+
+`--send` sends the message in the file, else on standard input, to the
+submission server the settings name, and keeps a copy, marked seen, in the
+Maildir's `Sent` folder. The settings are `~/.config/mail-client/config.xon`,
+else the file `--config` names:
+
+```
+(from "Ann <ann@example.org>")
+(smtp (host "mail.example.org") (port 587) (tls starttls) (user "ann")
+      (password-command "pass show mail"))
+```
+
+`tls` is `starttls` (the default, port 587), `implicit` (port 465) or `none`.
+`none`, and `(insecure)`, which skips the check of the server's certificate,
+are taken only for a server on this machine. The password is never in the
+settings: it is `password-command`'s output, else asked for on the terminal.
+
+A message gets a `Date` and a `Message-ID` where it has none, and the
+settings' `From` where it has none. Its recipients are its `To`, `Cc` and
+`Bcc`; the server is not sent the `Bcc` line, and the copy in `Sent` keeps it.
+A recipient the server refuses is named and the status is 1, the copy still
+kept. A failure says what the server answered and keeps nothing; there is no
+outbox and no retry.
 
 ### Keys
 

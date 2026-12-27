@@ -7,14 +7,24 @@
 ; @license MIT No Attribution (MIT-0)
 ;
 ;   x -l mail-client -- [MAILDIR]
+;   x -l mail-client -- --send [FILE]
 ;
 ; The Maildir is the operand, else $MAILDIR, else ~/Maildir.  One that is
 ; not a Maildir (no cur, new and tmp in it) is reported, and nothing is made.
 ; The client takes the terminal: raw, on the alternate screen, the cursor
 ; hidden, given back as it was on the way out.  The size is asked again
 ; whenever no key comes for a quarter of a second.
+;
+; With --send, the operand is the message's file, else the message is read
+; from standard input, and the Maildir is $MAILDIR, else ~/Maildir.  The
+; message goes as mail-client/send has it, the settings from --config, else
+; ~/.config/mail-client/config.xon.  Nothing is printed when every
+; recipient was taken.  A recipient refused is named, the copy still kept,
+; and the status is 1; a failure says what the server answered, keeps
+; nothing, and the status is 1.
 (module mail-client/cli)
 
+(import x/core/doors int< str-make)
 (import x/type/vector)
 (import x/sys/posix)
 (import x/sys/gc)
@@ -23,13 +33,16 @@
 (import x/repl/term)
 (import x/tui/screen)
 (import mail-client/client client-make client-key! client-resize! client-draw! client-quit? client-repaint?)
+(import mail-client/send send-config-path send-config send!)
 
 (def client-version "0.1.0")
 
 (def client-options
-  (Opts declare "x -l mail-client --" "[OPTIONS] [MAILDIR]"
-    "A mail client on a Maildir: the folders, the messages, the message.\nThe Maildir is MAILDIR, else $MAILDIR, else ~/Maildir.  In the client, ? shows the keys."
-    (list (Opts flag "-V" "--version" "Print the version and exit")
+  (Opts declare "x -l mail-client --" "[OPTIONS] [MAILDIR]  |  --send [FILE]"
+    "A mail client on a Maildir: the folders, the messages, the message.\nThe Maildir is MAILDIR, else $MAILDIR, else ~/Maildir.  In the client, ? shows the keys.\nWith --send, the message in FILE, else on standard input, goes to the server the settings name, and a copy to the Maildir's Sent folder."
+    (list (Opts flag "--send" "Send a message, and keep a copy in Sent")
+          (Opts arg "--config" "FILE" "The settings (~/.config/mail-client/config.xon)")
+          (Opts flag "-V" "--version" "Print the version and exit")
           (Opts flag "-h" "--help" "Print this help and exit"))
     (pair (lit help) #f)))
 
@@ -119,17 +132,56 @@
         (if (null? failed) 0
           (do (%say 2 (Str8 append "mail-client: " (%err-text failed) "\n")) 1))))))
 
+; --- sending ---
+
+; Standard input, all of it.  x.sh parks the caller's standard input on fd
+; 3 while the boot stream holds fd 0; it is taken back where it is there.
+(def %read-input
+  (fn (_)
+    (guard (_ ()) (when (int< -1 (Sys dup2 3 0)) (Sys close 3)))
+    (def buf (str-make 65536))
+    (let go ((acc ()))
+      (let ((n (File read 0 buf 65536)))
+        (if (int< n 1)
+          (Str8 join "" (List reverse acc))
+          (do (Heap collect) (go (pair (Str8 sub 0 n buf) acc))))))))
+
+(def %refused-line
+  (fn (_ r) (Str8 append "mail-client: refused " (first r) ": " (Str8 str (first (rest r))) " " (Str8 join " " (rest (rest r))) "\n")))
+
+; Send the message in FILE, else on standard input, with the settings at
+; CONFIG, the copy kept under ROOT: the exit status.
+(def client-send
+  (fn (_ root config file)
+    (def r
+      (guard (e (pair (lit failed) e))
+        (do
+          (unless (client-maildir? root) (Err raise (lit io) (Str8 append "not a Maildir: " root) ()))
+          (def cfg (send-config config))
+          (def text (if (null? file) (%read-input) (File read-all file)))
+          (pair (lit sent) (send! root cfg text)))))
+    (match
+      ((eq? (first r) (lit failed)) (do (%say 2 (Str8 append "mail-client: " (%err-text (rest r)) "\n")) 1))
+      ((null? (rest r)) 0)
+      (#t (do (List for-each (fn (_ x) (%say 2 (%refused-line x))) (rest r)) 1)))))
+
 ; ARGS, the command line after the launcher's options: the exit status.
 (def client-main
   (fn (_ args)
     (def opts (Opts parse client-options args))
-    (def root (client-root (Opts operands opts)))
+    (def send? (Opts on? opts "--send"))
+    (def root (client-root (if send? () (Opts operands opts))))
     (match
       ((not (null? (Opts unknown opts)))
         (do (%say 2 (Str8 append "mail-client: no such option: " (Opts unknown opts) "\n" (Opts usage client-options))) 2))
       ((Opts on? opts "-h") (do (%say 1 (Opts usage client-options)) 0))
       ((Opts on? opts "-V") (do (%say 1 (Str8 append "mail-client " client-version "\n")) 0))
+      ((if send? (not (null? (rest (Opts operands opts)))) #f)
+        (do (%say 2 (Str8 append "mail-client: --send takes one FILE\n" (Opts usage client-options))) 2))
+      (send? (client-send root
+                          (if (Opts on? opts "--config") (Opts value opts "--config") (send-config-path))
+                          (if (null? (Opts operands opts)) () (first (Opts operands opts)))))
       ((not (client-maildir? root)) (do (%say 2 (Str8 append "mail-client: not a Maildir: " root "\n")) 1))
       (#t (%run root)))))
 
-(provide mail-client/cli client-main client-options client-version client-root client-maildir?)
+(provide mail-client/cli client-main client-send client-options client-version client-root client-maildir?)
