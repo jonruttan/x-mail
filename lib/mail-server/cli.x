@@ -19,6 +19,8 @@
 (import x/sys/file)
 (import x/sys/opts)
 (import x/sys/socket)
+(import x/net/x509)
+(import mail/dkim)
 (import mail-server/serve server-start)
 (import mail-server/relay relay-run)
 
@@ -47,6 +49,9 @@
           (Opts flag "--auth-in-clear" "Offer logins without TLS")
           (Opts arg "--domain" "NAME" "A mail domain this server is for; may be given again")
           (Opts flag "--relay" "Send users' mail for other domains on (needs --domain)")
+          (Opts arg "--dkim-key" "FILE" "Sign relayed mail with this PEM private key, RSA or Ed25519 (needs --relay)")
+          (Opts arg "--dkim-selector" "NAME" "The DKIM selector the key is published under")
+          (Opts flag "--dkim-record" "Print the DNS TXT record for --dkim-key and exit")
           (Opts flag "-V" "--version" "Print the version and exit")
           (Opts flag "-h" "--help" "Print this help and exit"))
     (pair (lit help) #f)))
@@ -87,12 +92,33 @@
       ((not (null? bad)) (Str8 append "not a port: " (Opts value opts (first (rest (first bad))))))
       ((if tls? (not (Opts on? opts "--pem")) #f) "TLS from the start needs --pem")
       ((if (Opts on? opts "--relay") (null? (Opts values opts "--domain")) #f) "--relay needs --domain")
+      ((if (Opts on? opts "--dkim-key") (not (Opts on? opts "--dkim-selector")) (Opts on? opts "--dkim-selector"))
+        "--dkim-key and --dkim-selector go together")
+      ((if (Opts on? opts "--dkim-key") (not (Opts on? opts "--relay")) #f) "--dkim-key needs --relay")
       (#t ()))))
 
 (def %hostname (fn (_) (guard (_ "localhost") (Sys gethostname))))
 
+; The private key in the PEM file PATH, as X509 private-key reads it; a file
+; with none raises a label 'value Err that names the file.
+(def %dkim-key
+  (fn (_ path)
+    (guard (e (if (if (Err err? e) (eq? (Err label e) (lit value)) #f)
+                (Err raise (lit value) (Str8 append "no private key in " path ": " (Err text e)) path)
+                (error e)))
+      (X509 private-key (File read-all path)))))
+
+; --dkim-record: the key's TXT record on stdout, and the exit status.
+(def %dkim-record
+  (fn (_ opts)
+    (if (not (Opts on? opts "--dkim-key"))
+      (do (%say 2 "mail-server: --dkim-record needs --dkim-key\n") 2)
+      (let ((failed (guard (e e) (do (%say 1 (Str8 append (Dkim record (%dkim-key (Opts value opts "--dkim-key"))) "\n")) ()))))
+        (if (null? failed) 0
+          (do (%say 2 (Str8 append "mail-server: " (%err-text failed) "\n")) 1))))))
+
 ; The configuration serve takes, from OPTS: the root, the name, the PEM text,
-; logins in the clear, the domains, and the relay.
+; logins in the clear, the domains, the relay, and the DKIM selector and key.
 (def server-config
   (fn (_ opts)
     (List append
@@ -101,7 +127,10 @@
       (if (Opts on? opts "--pem") (list (pair (lit pem) (File read-all (Opts value opts "--pem")))) ())
       (if (Opts on? opts "--auth-in-clear") (list (list (lit auth-in-clear))) ())
       (if (null? (Opts values opts "--domain")) () (list (pair (lit domains) (Opts values opts "--domain"))))
-      (if (Opts on? opts "--relay") (list (list (lit relay))) ()))))
+      (if (Opts on? opts "--relay") (list (list (lit relay))) ())
+      (if (Opts on? opts "--dkim-key")
+        (list (pair (lit dkim) (pair (Opts value opts "--dkim-selector") (%dkim-key (Opts value opts "--dkim-key")))))
+        ()))))
 
 ; With ('relay), the sender's process (mail-server/relay), not waited for.
 (def %relay!
@@ -129,6 +158,7 @@
         (do (%say 2 (Str8 append "mail-server: no such option: " (Opts unknown opts) "\n" (Opts usage server-options))) 2))
       ((Opts on? opts "-h") (do (%say 1 (Opts usage server-options)) 0))
       ((Opts on? opts "-V") (do (%say 1 (Str8 append "mail-server " server-version "\n")) 0))
+      ((Opts on? opts "--dkim-record") (%dkim-record opts))
       ((not (null? (server-problem opts)))
         (do (%say 2 (Str8 append "mail-server: " (server-problem opts) "\n")) 2))
       (#t

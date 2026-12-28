@@ -12,6 +12,6 @@
 (requires-release "v0.71.0")
 
 ; SMTP, IMAP and POP3 sessions over Maildir stores.
-(requires-bundle "mail" "v0.4.0" "jonruttan/x-lib-mail")
+(requires-bundle "mail" "v0.5.0" "jonruttan/x-lib-mail")
 
 (entry run)

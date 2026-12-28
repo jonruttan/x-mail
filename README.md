@@ -66,6 +66,12 @@ line `USER:HASH` for each user who may log in, HASH a crypt(3) hash: `$6$`,
 | `--auth-in-clear` | offer logins with no TLS |
 | `--domain NAME` | a mail domain the server is for; may be given again |
 | `--relay` | send users' mail for other domains on; needs `--domain` |
+| `--dkim-key FILE` | sign relayed mail with this PEM private key, RSA or Ed25519; needs `--relay` |
+| `--dkim-selector NAME` | the DKIM selector the key is published under |
+| `--dkim-record` | print the DNS TXT record for `--dkim-key` and exit |
+| `--dkim-key FILE` | sign relayed mail with this PEM private key, RSA or Ed25519; needs `--relay` |
+| `--dkim-selector NAME` | the DKIM selector the key is published under |
+| `--dkim-record` | print the DNS TXT record for `--dkim-key` and exit |
 
 A protocol listens only when its option names a port; there are no default
 ports. Logins are offered only under TLS unless `--auth-in-clear` is given.
@@ -84,6 +90,18 @@ using STARTTLS where they offer it, without checking the certificate. A
 message that cannot go yet is tried again every 30 minutes and given up
 after 5 days. When it fails for good, the sender gets a delivery report in
 their INBOX.
+
+With `--dkim-key` and `--dkim-selector`, relayed mail is signed with DKIM
+(RFC 6376) once, as it is queued, by an RSA or Ed25519 key in a PEM file. It
+is signed for the domain of its `From` field when that is one of the
+`--domain` names, else for the sender's. Mail delivered here is not signed.
+`--dkim-record` prints the TXT record to publish at
+`SELECTOR._domainkey.DOMAIN` for each domain:
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out dkim.pem
+x -l mail-server -- --dkim-key dkim.pem --dkim-record
+```
 
 ## Using it
 

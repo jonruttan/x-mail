@@ -77,6 +77,62 @@ r
 ---
     (("a.example" "B.example") #t () #f)
 
+### DKIM: a key and a selector go together, and need the relay
+
+```x
+(import x/sys/opts)
+(import mail-server/cli server-main server-options server-port server-wanted server-problem server-config)
+(def root (spec-maildir))
+(def problem (fn (_ . args) (server-problem (Opts parse server-options args))))
+(def r (list (problem "--smtp" "2525" "--dkim-key" "k.pem" root)
+             (problem "--smtp" "2525" "--dkim-selector" "mail" root)
+             (problem "--smtp" "2525" "--dkim-key" "k.pem" "--dkim-selector" "mail" root)
+             (problem "--smtp" "2525" "--domain" "a.example" "--relay" "--dkim-key" "k.pem" "--dkim-selector" "mail" root)))
+(spec-rm root)
+r
+```
+---
+    ("--dkim-key and --dkim-selector go together" "--dkim-key and --dkim-selector go together" "--dkim-key needs --relay" ())
+
+### the configuration: the selector and the key read from the PEM file; a file with no key is refused
+
+```x
+(import x/sys/opts)
+(import x/sys/proc)
+(import x/sys/posix)
+(import x/sys/file)
+(import x/type/assoc)
+(import mail-server/cli server-main server-options server-port server-wanted server-problem server-config)
+(def dir (spec-maildir))
+(def pem (Str8 append dir "/dkim.pem"))
+(Proc run! (list "/bin/sh" "-c" (Str8 append "openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out " pem " 2>/dev/null")))
+(File write-all (Str8 append dir "/none.pem") "no key here\n")
+(def config (fn (_ file) (server-config (Opts parse server-options
+  (list "--smtp" "2525" "--domain" "a.example" "--relay" "--dkim-key" file "--dkim-selector" "mail" dir)))))
+(def dkim (rest (Assoc find 'dkim (config pem))))
+(def r (list (first dkim) (first (rest dkim))
+             (guard (e (list (Err label e) (Str8 starts? (Str8 append "no private key in " dir "/none.pem") (Err text e))))
+               (config (Str8 append dir "/none.pem")))))
+(spec-rm dir)
+r
+```
+---
+    ("mail" 'rsa ('value #t))
+
+### --dkim-record needs --dkim-key, and a key file that is not one is 1
+
+```x
+(import x/sys/file)
+(import mail-server/cli server-main server-options server-port server-wanted server-problem server-config)
+(def dir (spec-maildir))
+(File write-all (Str8 append dir "/none.pem") "no key here\n")
+(def r (list (server-main (list "--dkim-record")) (server-main (list "--dkim-record" "--dkim-key" (Str8 append dir "/none.pem")))))
+(spec-rm dir)
+r
+```
+---
+    (2 1)
+
 ### -V prints the version, an unknown option and a refused line are 2
 
 ```x
