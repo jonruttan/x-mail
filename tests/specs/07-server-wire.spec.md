@@ -174,6 +174,34 @@ r
 ---
     ((() #t) "sent" #t)
 
+### mail-client sends through submission: STARTTLS, the login, ann's copy without the Bcc, the sender's in Sent
+
+```x
+(import mail-client/send send-settings send!)
+(import x/codec/xon)
+(def root (%sw-root))
+(def mine (spec-maildir))
+(def r
+  (%sw-run root (list "--pem" (%sw-q %sw-pem-file)) (list "submission")
+    (fn (_ ports)
+      (send! mine
+        (send-settings
+          (Xon parse
+            (Str8 append "(from \"Ann <ann@here>\")\n(smtp (host \"127.0.0.1\") (port " (%number->str (%sw-port ports "submission"))
+                         ") (insecure) (user \"ann\") (password-command \"printf pw\"))")))
+        "To: Ann <ann@here>\nBcc: ann@here\nSubject: by mail-client\n\nbody\n"))))
+(def box (Str8 append root "/ann"))
+(def got (Message parse (Maildir read box (list "INBOX") (first (Maildir messages box (list "INBOX"))))))
+(def kept (Message parse (Maildir read mine (list "Sent") (first (Maildir messages mine (list "Sent"))))))
+(spec-rm root)
+(spec-rm mine)
+(list r (Message field got "subject") (Message field got "bcc") (Message field kept "bcc")
+      (Str8 =? (Message field got "message-id") (Message field kept "message-id"))
+      (not (null? (Str8 index-of "with ESMTPSA;" (Message field got "received")))))
+```
+---
+    (() "by mail-client" () "ann@here" #t #t)
+
 ### POP3 under TLS from the start
 
 ```x

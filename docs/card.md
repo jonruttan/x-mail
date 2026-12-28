@@ -11,19 +11,34 @@ x -l mail-client -- /no 2>&1 | tail -1 -> mail-client: not a Maildir: /no
 x -l mail-client -- /nosuch 2>/dev/null; echo $? -> 1
 x -l mail-client -- --nope 2>/dev/null; echo $? -> 2
 MAILDIR=/n x -l mail-client -- 2>&1 | tail -1 -> mail-client: not a Maildir: /n
+x -l mail-client -- --send FILE           # send FILE, a copy into Sent
+x -l mail-client -- --send a b 2>/dev/null; echo $? -> 2
+x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 ```
 
 | Option                 | Is                                               |
 |------------------------|--------------------------------------------------|
 | `MAILDIR`              | the Maildir: `cur`, `new` and `tmp` in it        |
+| `--send [FILE]`        | send FILE, else standard input; a copy into Sent |
+| `--config FILE`        | the settings (`~/.config/mail-client/config.xon`) |
 | `-V` `--version`       | print the version and exit                       |
 | `-h` `--help`          | print the help and exit                          |
 
 | Status                 | Is                                               |
 |------------------------|--------------------------------------------------|
-| `0`                    | quit                                             |
-| `1`                    | not a Maildir, not a terminal, or an error       |
+| `0`                    | quit; sent, every recipient taken                |
+| `1`                    | not a Maildir or a terminal, an error, a refusal |
 | `2`                    | no such option                                   |
+
+| Setting                | Is                                               |
+|------------------------|--------------------------------------------------|
+| `(from "NAME <ADDR>")` | the From of a message that has none              |
+| `(smtp (host "H") ...)` | the submission server                           |
+| `(port N)`             | 587, or 465 with `(tls implicit)`                |
+| `(tls starttls)`       | the default; `implicit`; `none`, this machine only |
+| `(user "U")`           | log in as U                                      |
+| `(password-command "C")` | the password: C's output; else asked           |
+| `(insecure)`           | skip the certificate check, this machine only    |
 
 ## Screen
 
@@ -62,13 +77,14 @@ MAILDIR=/n x -l mail-client -- 2>&1 | tail -1 -> mail-client: not a Maildir: /n
 
 | From a mail client     | The README's                                     |
 |------------------------|--------------------------------------------------|
-| writing a message      | not yet                                          |
-| sending, fetching      | not yet: a local Maildir only                    |
+| writing a message      | not yet: `--send` takes one written elsewhere    |
+| sending                | to one submission server; no outbox, no retry    |
+| fetching               | not yet: a local Maildir only                    |
 
 ## More
 
 | Where                  | What                                             |
 |------------------------|--------------------------------------------------|
 | `README.md`            | install and the keys                             |
-| `lib/mail-client/`     | the client, the store, the command line          |
+| `lib/mail-client/`     | the client, the store, sending, the command line |
 | x-lib-mail             | the `mail` library: messages, MIME, Maildir      |
