@@ -10,9 +10,9 @@ x-mail holds two bundles: `mail-client`, declared by the root `bundle.xon`, and
 
 `mail-client` reads a local Maildir in three panes:
 the folders on the left, and on the right the folder's messages, newest first,
-over the selected message. A message opened has a tab of its own. It reads
-mail and sends a message written elsewhere; it does not yet write or fetch
-mail.
+over the selected message. A message opened has a tab of its own, and so has
+one being written. It does not yet reply, forward or fetch mail, and it
+attaches no files.
 
 ```sh
 x -l mail-client -- ~/Maildir
@@ -21,6 +21,34 @@ x -l mail-client -- ~/Maildir
 The Maildir is the operand, else `$MAILDIR`, else `~/Maildir`. A path that is
 not a Maildir (no `cur`, `new` and `tmp` in it) is reported and nothing is
 made. Folders are Maildir++ dot folders.
+
+### Writing
+
+`c` opens a new message in a tab: the To, Cc, Bcc and Subject lines over the
+text. `Tab`, `Enter` and the arrows go between the lines, and `Esc` goes to
+the text. There, `Enter` edits it with vi
+([x-lib-editor-vi](https://github.com/jonruttan/x-lib-editor-vi)) in its place
+on the screen: `ZZ` or `:wq` comes back with the text, and `:q!` with what
+`:w` kept last, or the text as it was.
+
+| Key on the text | |
+|---|---|
+| `Enter` | edit it |
+| `s` | send the message, asked first |
+| `d` | keep it in the `Drafts` folder, in place of the draft kept before |
+| `x` | close it, asked first when it has changed |
+| `Tab` | the To line |
+| `Up` at its top | the Subject line |
+
+`Enter` on a message in `Drafts` opens it to go on with, and sending it takes
+it out of `Drafts`. A draft with more in it than plain text in UTF-8 or ASCII
+is only shown. `q` asks before messages not kept are lost. When the input ends
+or the client fails, they are kept in `Drafts`.
+
+A message goes with the settings below. When it cannot be sent, the line at
+the bottom says why and the message stays as it was. Where the settings have a
+`user` and no `password-command`, the client leaves the screen to ask for the
+password.
 
 ### Sending
 
@@ -65,6 +93,7 @@ outbox and no retry.
 | `Space` in the list | the preview a page on, then the next message |
 | `]`, `[`, `1`-`9` | the next, the previous, that tab |
 | `x` | close the tab (the folder view stays) |
+| `c` | write a message |
 | `?` | these keys |
 | `Ctrl-L` | draw the screen again |
 | `q` `Ctrl-C` | quit |
@@ -135,8 +164,10 @@ x -l mail-server -- --dkim-key dkim.pem --dkim-record
 
 ## Using it
 
-Both bundles are installed under x's `bundles/` directory, with x-lib-mail
-installed the same way:
+Both bundles are installed under x's `bundles/` directory, with x-lib-mail,
+[x-lib-editor](https://github.com/jonruttan/x-lib-editor) and
+[x-lib-editor-vi](https://github.com/jonruttan/x-lib-editor-vi) installed the
+same way. `mail-server` needs x-lib-mail alone:
 
 ```sh
 make install

@@ -47,7 +47,7 @@ x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 | left                   | the folders: Maildir++ dot folders               |
 | right, top             | the folder's messages, newest first              |
 | right, below           | the selected message                             |
-| a tab                  | a message opened                                 |
+| a tab                  | a message opened, or one being written           |
 
 ## Keys
 
@@ -64,9 +64,21 @@ x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 | `Space` in the list    | the preview a page on, then the next message     |
 | `]`, `[`, `1`-`9`      | the next, the previous, that tab                 |
 | `x`                    | close the tab; the folder view stays             |
+| `c`                    | write a message, in a tab                        |
 | `?`                    | the keys                                         |
 | `Ctrl-L`               | draw the screen again                            |
-| `q` `Ctrl-C`           | quit                                             |
+| `q` `Ctrl-C`           | quit; asks when a message is not kept            |
+
+| Key, writing           | Does                                             |
+|------------------------|--------------------------------------------------|
+| `Tab` `Enter` `Down`   | the next line, then the text                     |
+| `Up`                   | the line before                                  |
+| `Esc`                  | from a line to the text                          |
+| `Enter` on the text    | edit it with vi; `ZZ` comes back with it         |
+| `s` on the text        | send, asked first; a copy into Sent              |
+| `d` on the text        | keep it in Drafts; `Enter` there opens it again  |
+| `x` on the text        | close; asks when it has changed                  |
+| `Tab` on the text      | the To line                                      |
 
 | Message                | Is                                               |
 |------------------------|--------------------------------------------------|
@@ -77,7 +89,7 @@ x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 
 | From a mail client     | The README's                                     |
 |------------------------|--------------------------------------------------|
-| writing a message      | not yet: `--send` takes one written elsewhere    |
+| writing a message      | plain text, with vi; no reply, forward or files yet |
 | sending                | to one submission server; no outbox, no retry    |
 | fetching               | not yet: a local Maildir only                    |
 

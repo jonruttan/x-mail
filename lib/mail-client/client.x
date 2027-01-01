@@ -18,7 +18,13 @@
 ; the last row a message or where the selection is.  Nothing here touches a
 ; terminal, so a spec drives it with keys and reads the screen back.
 ;
-; Only opening a message writes: it is marked seen.  The preview never is.
+; A message being written has a tab too, its form (mail-client/compose) drawn
+; in it.  Editing its text and sending it take the terminal, so they are a
+; task left for the caller (client-task!), who says how it went
+; (client-edited!, client-sent!).
+;
+; Opening a message marks it seen; the preview never does.  A draft kept goes
+; to the Drafts folder, and a message sent to Sent.
 (module mail-client/client)
 
 (import x/core/doors int+ int- int/ int< int=)
@@ -33,13 +39,17 @@
 (import mail/maildir)
 (import mail-client/store store-folders store-rows store-when store-with-entry store-blocks)
 (import mail-client/help client-help)
+(import mail-client/compose Compose)
+(import mail-client/send send-recipients send-keep!)
 
 ; A client is a vector: 0 the tabs, 1 rows, 2 columns, 3 the Maildir root,
 ; 4 the folder rows, 5 the folder cursor, 6 the open folder's index, 7 its
 ; message rows, 8 the selected message, 9 the list's top row, 10 the focus
 ; (folders, list or preview), 11 whether the folder column shows, 12 the
 ; preview's window or nil, 13 the message shown, 14 whether to quit, 15
-; whether the screen is to be drawn whole, 16 the time "today" is read from.
+; whether the screen is to be drawn whole, 16 the time "today" is read from,
+; 17 the forms open, 18 the question asked, (TEXT . YES) or nil, YES called when
+; it is answered y, 19 the task for the caller, 'edit, 'send or nil.
 (def %get (fn (_ c k) (Vector ref k c)))
 (def %put! (fn (_ c k x) (Vector set! k x c)))
 (def %min (fn (_ a b) (if (int< a b) a b)))
@@ -185,13 +195,14 @@
                                      (%folders c)))
                 (store-with-entry row new)))))))
 
-; The selected message in a tab of its own, marked seen.
+; The selected message in a tab of its own, marked seen; a draft in a form.
 (def %open-message!
   (fn (_ c)
     (def row (%row c))
     (if (null? row) ()
       (guard (e (%say! c (Str8 append "cannot open this message: " (%err-text e))))
-        (%tab-of! c (%mark-seen! c row))))))
+        (if (equal? (%open-folder c) %drafts) (%open-draft! c row)
+          (%tab-of! c (%mark-seen! c row)))))))
 
 (def %tab-of!
   (fn (_ c row)
@@ -214,6 +225,163 @@
   (fn (_ c)
     (if (%folder-view? c) (%say! c "the folder view stays open")
       (Tabs close (%tabs c) (Tabs index (%tabs c))))))
+
+; --- Writing ---
+
+(def %drafts (list "Drafts"))
+
+(def %forms (fn (_ c) (%get c 17)))
+
+; The current tab's form, or nil where the tab is not one.
+(def %form
+  (fn (_ c)
+    (def w (Tabs current (%tabs c)))
+    (List find (fn (_ f) (same? (f window) w)) (%forms c))))
+
+(def %tab-index
+  (fn (_ c f)
+    (let go ((k 0)) (if (same? (Tabs window (%tabs c) k) (f window)) k (go (int+ k 1))))))
+
+(def %add-form!
+  (fn (_ c f)
+    (%put! c 17 (pair f (%forms c)))
+    (Tabs add (%tabs c) (f window))))
+
+(def %new! (fn (_ c) (%add-form! c (Compose make "" (%cols c)))))
+
+; The draft ROW stands for: the form it is open in already, else one of its
+; own.  One a form cannot hold all of is shown as a message is.
+(def %open-draft!
+  (fn (_ c row)
+    (def entry (first row))
+    (def open
+      (List find (fn (_ f) (if (null? (f draft)) #f (str=? (first (f draft)) (first entry)))) (%forms c)))
+    (def text (Maildir read (%root c) %drafts entry))
+    (match
+      ((not (null? open)) (Tabs select (%tabs c) (%tab-index c open)))
+      ((Compose editable? text)
+        (let ((f (Compose make text (%cols c)))) (do (f kept! entry) (%add-form! c f))))
+      (#t (do (%tab-of! c row) (%say! c "only shown: this draft is more than plain text"))))))
+
+(def %drop-form!
+  (fn (_ c f)
+    (%put! c 17 (List filter (fn (_ g) (not (same? g f))) (%forms c)))
+    (Tabs close (%tabs c) (%tab-index c f))))
+
+; The place of FOLDER in ROWS, folder rows, else ELSEWHERE.
+(def %place
+  (fn (_ folder rows elsewhere)
+    (let go ((l rows) (k 0))
+      (match ((null? l) elsewhere) ((equal? (first (first l)) folder) k) (#t (go (rest l) (int+ k 1)))))))
+
+; FOLDER has gained or lost a message, a seen one: its place among the
+; folders made where it has none, and its rows read again where it is open.
+(def %filed!
+  (fn (_ c folder)
+    (def old (%folders c))
+    (def at (first (List ref (%get c 5) old)))
+    (def open (%open-folder c))
+    (def now
+      (List map (fn (_ name) (let ((k (%place name old ()))) (if (null? k) (list name 0) (List ref k old))))
+                (Maildir folders (%root c))))
+    (%put! c 4 now)
+    (%put! c 5 (%place at now 0))
+    (%put! c 6 (%place open now 0))
+    (when (equal? open folder)
+      (do (%put! c 7 (store-rows (%root c) folder))
+          (%put! c 12 ())
+          (%put! c 8 (%clamp (%get c 8) 0 (%max 0 (int- (List length (%msgs c)) 1))))
+          (%put! c 9 0)
+          (%select! c (%get c 8))))))
+
+(def %delete-draft!
+  (fn (_ c f) (unless (null? (f draft)) (guard (_ ()) (Maildir delete! (%root c) %drafts (f draft))))))
+
+; F's message in Drafts, in place of the one it had there: the new one is
+; written before the old one goes.
+(def %keep-draft!
+  (fn (_ c f)
+    (Maildir create! (%root c) %drafts)
+    (def entry (Maildir deliver (%root c) %drafts (f text) (list (lit draft) (lit seen))))
+    (%delete-draft! c f)
+    (f kept! entry)
+    (%filed! c %drafts)))
+
+; A question on the last row: y calls YES, any other key leaves it.
+(def %ask! (fn (_ c text yes) (%put! c 18 (pair (Str8 append text " y/n") yes))))
+
+(def %people (fn (_ n) (Str8 str n (if (int= n 1) " person" " people"))))
+
+; What a key to the form F asked for.
+(def %form-do!
+  (fn (_ c f what)
+    (match
+      ((eq? what (lit edit))
+        (if (int< (List ref 2 (client-edit-rect c)) 2) (%say! c "the window is too small to edit in")
+          (%put! c 19 (lit edit))))
+      ((eq? what (lit send))
+        (let ((n (List length (send-recipients (f text)))))
+          (if (int= n 0) (%say! c "nobody to send it to: fill in To, Cc or Bcc")
+            (%ask! c (Str8 append "Send to " (%people n) "?") (fn (_) (%put! c 19 (lit send)))))))
+      ((eq? what (lit draft))
+        (guard (e (%say! c (Str8 append "draft not kept: " (%err-text e))))
+          (do (%keep-draft! c f) (%say! c "kept in Drafts"))))
+      ((eq? what (lit close))
+        (if (f changed?) (%ask! c "Close without keeping it?" (fn (_) (%drop-form! c f)))
+          (%drop-form! c f)))
+      (#t ()))))
+
+(def %changed (fn (_ c) (List filter (fn (_ f) (f changed?)) (%forms c))))
+
+(def %quit!
+  (fn (_ c)
+    (def n (List length (%changed c)))
+    (if (int= n 0) (%put! c 14 #t)
+      (%ask! c (Str8 str "Quit and lose " n (if (int= n 1) " unsent message?" " unsent messages?"))
+               (fn (_) (%put! c 14 #t))))))
+
+; The task the last key left, 'edit or 'send, asked once; else nil.
+(def client-task!
+  (fn (_ c)
+    (def task (%get c 19))
+    (%put! c 19 ())
+    task))
+
+; Where the text of the form is on the screen, as (ROW COL ROWS COLS), the
+; last row with it.
+(def client-edit-rect (fn (_ c) (list 6 0 (int- (%rows c) 6) (%cols c))))
+
+; The text to edit, and the whole message to send: the current form's.
+(def client-body (fn (_ c) ((%form c) body)))
+(def client-text (fn (_ c) ((%form c) text)))
+
+; The text edited: TEXT, or nil where the editing was given up.
+(def client-edited! (fn (_ c text) (unless (null? text) ((%form c) body! text))))
+
+(def client-say! (fn (_ c text) (%say! c text)))
+
+; The current form's message has gone: REFUSED the recipients the server
+; refused, COPY the message to keep in Sent.  The form closes and its draft
+; goes; where no copy could be kept the draft stays.
+(def client-sent!
+  (fn (_ c refused copy)
+    (def f (%form c))
+    (def failed (guard (e (%err-text e)) (do (send-keep! (%root c) copy) ())))
+    (%drop-form! c f)
+    (when (null? failed)
+      (do (%delete-draft! c f)
+          (unless (null? (f draft)) (%filed! c %drafts))
+          (%filed! c (list "Sent"))))
+    (%say! c
+      (Str8 append "sent"
+        (if (null? refused) ""
+          (Str8 append ", but refused: "
+            (Str8 join ", " (List map (fn (_ r) (Str8 str (first r) " (" (Str8 join " " (List map (fn (_ x) (Str8 str x)) (rest r))) ")")) refused))))
+        (if (null? failed) "" (Str8 append "; no copy kept in Sent: " failed))))))
+
+; Every message changed and not kept put in Drafts: for when the input ends
+; or the client fails, with nobody to ask.
+(def client-keep! (fn (_ c) (List for-each (fn (_ f) (%keep-draft! c f)) (%changed c))))
 
 ; --- Keys ---
 
@@ -253,16 +421,25 @@
 (def client-key!
   (fn (_ c key)
     (%say! c ())
+    (def question (%get c 18))
+    (%put! c 18 ())
+    (def f (%form c))
     (match
-      ((%key? key (list "q" (lit interrupt))) (%put! c 14 #t))
-      ((%key? key (list (lit enter))) (%enter! c))
+      ((not (null? question)) (when (%key? key (list "y" "Y")) ((rest question))))
+      ((%key? key (list (lit interrupt))) (%quit! c))
+      ((%key? key (list (lit clear))) (%put! c 15 #t))
+      ((%key? key (list (lit f1))) (%help! c))
+      ((if (null? f) #f (f typing?)) (f key! key (%body-rows c)))
+      ((%key? key (list "q")) (%quit! c))
       ((%key? key (list "]" ">")) (Tabs next (%tabs c)))
       ((%key? key (list "[" "<")) (Tabs prev (%tabs c)))
       ((%key? key (list "1" "2" "3" "4" "5" "6" "7" "8" "9"))
         (Tabs select (%tabs c) (int- (Char ->int (Str8 ref 0 key)) 49)))
+      ((%key? key (list "?")) (%help! c))
+      ((not (null? f)) (%form-do! c f (f key! key (%body-rows c))))
+      ((%key? key (list (lit enter))) (%enter! c))
       ((%key? key (list "x")) (%close! c))
-      ((%key? key (list "?" (lit f1))) (%help! c))
-      ((%key? key (list (lit clear))) (%put! c 15 #t))
+      ((%key? key (list "c")) (%new! c))
       ((%folder-view? c) (%view-key! c key))
       (#t (%tab-key! c key)))
     c))
@@ -273,7 +450,7 @@
 ; says which day is today (the clock's when not given).
 (def client-make
   (fn (_ rows cols root . now)
-    (def c (Vector make 17 ()))
+    (def c (Vector make 20 ()))
     (%put! c 0 (Tabs make))
     (%put! c 1 rows)
     (%put! c 2 cols)
@@ -295,6 +472,7 @@
     (%put! c 2 cols)
     (%put! c 12 ())
     (%select! c (%get c 8))
+    (List for-each (fn (_ f) (f resize! cols)) (%forms c))
     c))
 
 (def client-quit? (fn (_ c) (%get c 14)))
@@ -423,7 +601,11 @@
 (def %status
   (fn (_ c)
     (match
+      ((not (null? (%get c 18))) (first (%get c 18)))
       ((not (null? (%get c 13))) (%get c 13))
+      ((not (null? (%form c)))
+        (if ((%form c) typing?) "Tab: the next line   Esc: the message"
+          "Enter: write   s: send   d: keep a draft   x: close"))
       ((not (%folder-view? c)) "")
       ((null? (%folders c)) "No folders: this is not a Maildir with mail in it")
       (#t (let ((n (List length (%msgs c)))
@@ -436,7 +618,7 @@
     (def right (if (if (%folder-view? c) (not (null? (%msgs c))) #f)
                  (Str8 str (int+ 1 (%get c 8)) "/" (List length (%msgs c))) ""))
     (Screen fill screen row 0 (%cols c) 0)
-    (Screen put screen row 0 (%cut (%status c) (int- (%cols c) (int+ 1 (Str8 length right)))) (if (null? (%get c 13)) 0 %bold))
+    (Screen put screen row 0 (%cut (%status c) (int- (%cols c) (int+ 1 (Str8 length right)))) (if (if (null? (%get c 13)) (null? (%get c 18)) #f) 0 %bold))
     (Screen put screen row (int- (%cols c) (Str8 length right)) right 0)))
 
 (def client-draw!
@@ -447,8 +629,12 @@
             (when (%get c 11) (%draw-folders! c screen))
             (%draw-list! c screen)
             (%draw-preview! c screen)))
+      ((not (null? (%form c)))
+        (do (Tabs draw-bar (%tabs c) screen 0)
+            ((%form c) draw! screen 1 (%body-rows c) (%cols c))))
       (#t (Tabs draw (%tabs c) screen 0 (int- (%rows c) 1))))
     (%draw-status! c screen)
     screen))
 
-(provide mail-client/client client-make client-key! client-resize! client-draw! client-quit? client-repaint? client-message)
+(provide mail-client/client client-make client-key! client-resize! client-draw! client-quit? client-repaint? client-message
+         client-task! client-edit-rect client-body client-text client-edited! client-sent! client-say! client-keep!)
