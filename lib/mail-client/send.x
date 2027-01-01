@@ -138,6 +138,12 @@
       ((Str8 ends? "\n" text) (Str8 sub 0 (int- (str-byte-len text) 1) text))
       (#t text))))
 
+; Whether sending with CFG asks for a password on the terminal.
+(def send-asks?
+  (fn (_ cfg)
+    (def smtp (%opt (lit smtp) cfg))
+    (if (null? (%opt (lit user) smtp)) #f (null? (%opt (lit password-command) smtp)))))
+
 ; The password: password-command's output, else the terminal's answer.
 (def send-password
   (fn (_ cfg user host)
@@ -203,6 +209,10 @@
     (List reverse
       (List fold (fn (_ acc x) (if (List any? (fn (_ y) (Str8 =? x y)) acc) acc (pair x acc))) () l))))
 
+; Who the message TEXT goes to: the addresses in its To, Cc and Bcc, each once.
+(def send-recipients
+  (fn (_ text) (%once (%addresses (Message parse text) (list "To" "Cc" "Bcc")))))
+
 ; What sending TEXT takes: (FROM RECIPIENTS SENT COPY), FROM the envelope
 ; sender, SENT the message the server is given and COPY the one kept, both
 ; with the fields filled in, SENT without its Bcc.  SECS is the time it
@@ -266,16 +276,23 @@
     (Maildir create! root (list "Sent"))
     (Maildir deliver root (list "Sent") copy (list (lit seen)))))
 
-; Send TEXT with the settings CFG and keep a copy under ROOT.  Answers the
-; recipients refused, each (ADDRESS . REPLY); a failure raises 'io and
-; keeps nothing.
-(def send!
-  (fn (_ root cfg text)
+; Send TEXT with the settings CFG.  Answers (REFUSED . COPY): the recipients
+; refused, each (ADDRESS . REPLY), and the message to keep.  A raise means it
+; did not go, so a copy that cannot be kept is the caller's to report.
+(def send-go!
+  (fn (_ cfg text)
     (def server (send-server cfg))
     (def prepared (send-prepare text cfg (Sys now)))
-    (def refused (send-over (send-connect server) server cfg prepared (Sys gethostname)))
-    (send-keep! root (first (rest (rest (rest prepared)))))
-    refused))
+    (pair (send-over (send-connect server) server cfg prepared (Sys gethostname))
+          (first (rest (rest (rest prepared)))))))
 
-(provide mail-client/send send-config-path send-config send-settings send-local? send-server send-password
+; Send TEXT with the settings CFG and keep a copy under ROOT.  Answers the
+; recipients refused; a failure to send raises 'io and keeps nothing.
+(def send!
+  (fn (_ root cfg text)
+    (def sent (send-go! cfg text))
+    (send-keep! root (rest sent))
+    (first sent)))
+
+(provide mail-client/send send-go! send-recipients send-asks? send-config-path send-config send-settings send-local? send-server send-password
          send-date send-message-id send-prepare send-over send-connect send-keep! send!)
