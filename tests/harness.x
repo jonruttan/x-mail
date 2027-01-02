@@ -15,7 +15,7 @@
 (import x/tui/screen)
 (import mail/maildir)
 (import mail-client/client client-make client-key! client-draw! client-message client-resize! client-quit?
-  client-task! client-edit-rect client-body client-text client-edited! client-sent! client-keep!)
+  client-task! client-edit-rect client-body client-text client-edited! client-sent! client-keep! client-mine!)
 
 ; A new Maildir: its root, with INBOX made.
 (def spec-maildir

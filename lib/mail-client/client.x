@@ -23,8 +23,9 @@
 ; task left for the caller (client-task!), who says how it went
 ; (client-edited!, client-sent!).
 ;
-; Opening a message marks it seen; the preview never does.  A draft kept goes
-; to the Drafts folder, and a message sent to Sent.
+; Opening a message marks it seen, and so does answering it; the preview
+; never does.  One is marked replied when a reply to it has gone.  A draft
+; kept goes to the Drafts folder, and a message sent to Sent.
 (module mail-client/client)
 
 (import x/core/doors int+ int- int/ int< int=)
@@ -37,9 +38,11 @@
 (import x/tui/tabs)
 (import x/codec/markdown)
 (import mail/maildir)
+(import mail/message)
 (import mail-client/store store-folders store-rows store-when store-with-entry store-blocks)
 (import mail-client/help client-help)
 (import mail-client/compose Compose)
+(import mail-client/answer answer-reply answer-forward)
 (import mail-client/send send-recipients send-keep!)
 
 ; A client is a vector: 0 the tabs, 1 rows, 2 columns, 3 the Maildir root,
@@ -49,7 +52,9 @@
 ; preview's window or nil, 13 the message shown, 14 whether to quit, 15
 ; whether the screen is to be drawn whole, 16 the time "today" is read from,
 ; 17 the forms open, 18 the question asked, (TEXT . YES) or nil, YES called when
-; it is answered y, 19 the task for the caller, 'edit, 'send or nil.
+; it is answered y, 19 the task for the caller, 'edit, 'send or nil, 20 the
+; messages open in tabs, (WINDOW FOLDER . ENTRY) each, 21 the reader's own
+; addresses.
 (def %get (fn (_ c k) (Vector ref k c)))
 (def %put! (fn (_ c k x) (Vector set! k x c)))
 (def %min (fn (_ a b) (if (int< a b) a b)))
@@ -206,8 +211,9 @@
 
 (def %tab-of!
   (fn (_ c row)
-    (def title (%subject-title row))
-    (Tabs add (%tabs c) (Window make title (%page-of c row (%cols c))))))
+    (def w (Window make (%subject-title row) (%page-of c row (%cols c))))
+    (%put! c 20 (pair (pair w (pair (%open-folder c) (first row))) (%get c 20)))
+    (Tabs add (%tabs c) w)))
 
 (def %subject-title (fn (_ row) (if (str=? (List ref 4 row) "") "(no subject)" (List ref 4 row))))
 
@@ -224,7 +230,9 @@
 (def %close!
   (fn (_ c)
     (if (%folder-view? c) (%say! c "the folder view stays open")
-      (Tabs close (%tabs c) (Tabs index (%tabs c))))))
+      (let ((w (Tabs current (%tabs c))))
+        (do (%put! c 20 (List filter (fn (_ m) (not (same? (first m) w))) (%get c 20)))
+            (Tabs close (%tabs c) (Tabs index (%tabs c))))))))
 
 ; --- Writing ---
 
@@ -262,6 +270,46 @@
       ((Compose editable? text)
         (let ((f (Compose make text (%cols c)))) (do (f kept! entry) (%add-form! c f))))
       (#t (do (%tab-of! c row) (%say! c "only shown: this draft is more than plain text"))))))
+
+; The message a reply answers, (FOLDER . ENTRY): the one in the current tab,
+; else the one selected, then marked seen.  nil where there is none.
+(def %answered
+  (fn (_ c)
+    (def w (Tabs current (%tabs c)))
+    (def row (%row c))
+    (match
+      ((not (%folder-view? c))
+        (let ((open (List find (fn (_ m) (same? (first m) w)) (%get c 20)))) (if (null? open) () (rest open))))
+      ((null? row) ())
+      (#t (pair (%open-folder c) (first (%mark-seen! c row)))))))
+
+; A form holding what MAKE answers, given the text of the message to answer.
+; With REPLY? it is a reply to that message.
+(def %answer!
+  (fn (_ c make reply?)
+    (if (if (%folder-view? c) (equal? (%open-folder c) %drafts) #f) (%say! c "Enter goes on with a draft")
+      (guard (e (%say! c (Str8 append "cannot answer this message: " (%err-text e))))
+        (let ((m (%answered c)))
+          (if (null? m) (%say! c "no message here to answer")
+            (let ((f (Compose make (make (Maildir read (%root c) (first m) (rest m))) (%cols c))))
+              (do (when reply? (f answers! m))
+                  (%add-form! c f)))))))))
+
+(def %reply!
+  (fn (_ c all?) (%answer! c (fn (_ text) (answer-reply text (%get c 21) all?)) #t)))
+
+(def %forward! (fn (_ c) (%answer! c answer-forward #f)))
+
+; M, (FOLDER . ENTRY), marked replied.  Its flags are read again, as they may
+; have changed since; one no longer there is left.
+(def %replied!
+  (fn (_ c m)
+    (def key (first (rest m)))
+    (def entry (List find (fn (_ e) (str=? (first e) key)) (Maildir messages (%root c) (first m))))
+    (unless (null? entry)
+      (let ((new (Maildir flag! (%root c) (first m) entry (pair (lit replied) (List ref 2 entry)))))
+        (when (equal? (first m) (%open-folder c))
+          (%put! c 7 (List map (fn (_ r) (if (str=? (first (first r)) key) (store-with-entry r new) r)) (%msgs c))))))))
 
 (def %drop-form!
   (fn (_ c f)
@@ -362,11 +410,13 @@
 
 ; The current form's message has gone: REFUSED the recipients the server
 ; refused, COPY the message to keep in Sent.  The form closes and its draft
-; goes; where no copy could be kept the draft stays.
+; goes; where no copy could be kept the draft stays.  The message it replies
+; to is marked replied.
 (def client-sent!
   (fn (_ c refused copy)
     (def f (%form c))
     (def failed (guard (e (%err-text e)) (do (send-keep! (%root c) copy) ())))
+    (def unmarked (guard (e (%err-text e)) (do (unless (null? (f answers)) (%replied! c (f answers))) ())))
     (%drop-form! c f)
     (when (null? failed)
       (do (%delete-draft! c f)
@@ -377,7 +427,8 @@
         (if (null? refused) ""
           (Str8 append ", but refused: "
             (Str8 join ", " (List map (fn (_ r) (Str8 str (first r) " (" (Str8 join " " (List map (fn (_ x) (Str8 str x)) (rest r))) ")")) refused))))
-        (if (null? failed) "" (Str8 append "; no copy kept in Sent: " failed))))))
+        (if (null? failed) "" (Str8 append "; no copy kept in Sent: " failed))
+        (if (null? unmarked) "" (Str8 append "; not marked replied: " unmarked))))))
 
 ; Every message changed and not kept put in Drafts: for when the input ends
 ; or the client fails, with nobody to ask.
@@ -440,6 +491,9 @@
       ((%key? key (list (lit enter))) (%enter! c))
       ((%key? key (list "x")) (%close! c))
       ((%key? key (list "c")) (%new! c))
+      ((%key? key (list "r")) (%reply! c #f))
+      ((%key? key (list "R")) (%reply! c #t))
+      ((%key? key (list "f")) (%forward! c))
       ((%folder-view? c) (%view-key! c key))
       (#t (%tab-key! c key)))
     c))
@@ -450,7 +504,7 @@
 ; says which day is today (the clock's when not given).
 (def client-make
   (fn (_ rows cols root . now)
-    (def c (Vector make 20 ()))
+    (def c (Vector make 22 ()))
     (%put! c 0 (Tabs make))
     (%put! c 1 rows)
     (%put! c 2 cols)
@@ -465,6 +519,10 @@
     (Tabs add (%tabs c) (Window make "" (Page text "" cols)))
     (unless (null? (%folders c)) (%open! c 0))
     c))
+
+; The reader's own addresses, from TEXT, an address list: a reply to all
+; leaves them out, and a reply to a message from one goes where that went.
+(def client-mine! (fn (_ c text) (%put! c 21 (List map rest (Message addresses text)))))
 
 (def client-resize!
   (fn (_ c rows cols)
@@ -637,4 +695,5 @@
     screen))
 
 (provide mail-client/client client-make client-key! client-resize! client-draw! client-quit? client-repaint? client-message
-         client-task! client-edit-rect client-body client-text client-edited! client-sent! client-say! client-keep!)
+         client-task! client-edit-rect client-body client-text client-edited! client-sent! client-say! client-keep!
+         client-mine!)

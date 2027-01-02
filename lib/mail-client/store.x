@@ -23,6 +23,8 @@
 (import mail/message)
 (import mail/mime)
 (import mail/maildir)
+(import x/tui/page)
+(import mail-client/charset charset-utf8)
 
 (def %to-int-prim (prim-ref (lit convert) (lit to)))
 (def %integer (Type named INTEGER))
@@ -171,16 +173,21 @@
 
 (def %find-type (fn (_ parts type) (List find (fn (_ p) (str=? (Mime type p) type)) parts)))
 
+(def %decoded (fn (_ part) (guard (_ (Message body part)) (Mime decode part))))
+
+(def %files
+  (fn (_ parts) (List filter (fn (_ n) (not (null? n))) (List map (fn (_ p) (Mime filename p)) parts))))
+
 (def %body-blocks
   (fn (_ m)
     (def parts (%leaves m))
     (def plain (%find-type parts "text/plain"))
     (def html (if (null? plain) (%find-type parts "text/html") ()))
-    (def files (List filter (fn (_ n) (not (null? n))) (List map (fn (_ p) (Mime filename p)) parts)))
+    (def files (%files parts))
     (List append
       (match
-        ((not (null? plain)) (%text-blocks (guard (_ (Message body plain)) (Mime decode plain))))
-        ((not (null? html)) (Html parse (guard (_ (Message body html)) (Mime decode html))))
+        ((not (null? plain)) (%text-blocks (%decoded plain)))
+        ((not (null? html)) (Html parse (%decoded html)))
         (#t ()))
       (if (null? files) ()
         (list (%field-block "Attachments" (Str8 join ", " files)))))))
@@ -199,4 +206,24 @@
       (list (%fields-block (List filter (fn (_ f) (not (str=? (rest f) ""))) (List map (fn (_ n) (pair n (%text-field m n))) (list "From" "To" "Date" "Subject")))))
       (%body-blocks m))))
 
-(provide mail-client/store store-folders store-rows store-date store-when store-with-entry store-blocks)
+; --- A message quoted ---
+
+; The body of the message TEXT as plain text in UTF-8, the same part as is
+; shown; HTML is laid out 72 columns wide.
+(def store-text
+  (fn (_ text)
+    (def parts (%leaves (Message parse text)))
+    (def plain (%find-type parts "text/plain"))
+    (def html (if (null? plain) (%find-type parts "text/html") ()))
+    (match
+      ((not (null? plain)) (Str8 replace "\r" "" (charset-utf8 (%decoded plain))))
+      ((not (null? html))
+        (let ((page (Page markdown (Html parse (charset-utf8 (%decoded html))) 72)))
+          (Str8 join "\n" (List map (fn (_ i) (Str8 trim-right (Page line-text page i))) (List range 0 (Page count page))))))
+      (#t ""))))
+
+; The names of the files the message TEXT carries.
+(def store-files (fn (_ text) (%files (%leaves (Message parse text)))))
+
+(provide mail-client/store store-folders store-rows store-date store-when store-with-entry store-blocks
+         store-text store-files)

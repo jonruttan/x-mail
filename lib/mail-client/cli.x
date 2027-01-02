@@ -35,7 +35,7 @@
 (import x/tui/screen)
 (import editor/vi/editor Vi)
 (import mail-client/client client-make client-key! client-resize! client-draw! client-quit? client-repaint?
-  client-task! client-edit-rect client-body client-text client-edited! client-sent! client-say! client-keep!)
+  client-task! client-edit-rect client-body client-text client-edited! client-sent! client-say! client-keep! client-mine!)
 (import mail-client/send send-config-path send-config send-asks? send-go! send!)
 
 (def client-version "0.1.0")
@@ -214,6 +214,10 @@
       (do
         (def size (Term window 0))
         (def c (client-make (rest size) (first size) root))
+        ; Settings that cannot be read are said so when something is sent.
+        (guard (_ ())
+          (let ((from (Assoc find (lit from) (send-config config))))
+            (unless (null? from) (client-mine! c (rest from)))))
         (def screen (Screen make (rest size) (first size)))
         (def token (Term raw! 0))
         (%enter-screen!)

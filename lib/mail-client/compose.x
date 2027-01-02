@@ -52,20 +52,27 @@
       (Str8 append "\"" (Str8 replace "\"" "\\\"" (Str8 replace "\\" "\\\\" name)) "\"")
       name)))
 
-; Address list TEXT with each display name as NAMED makes it.
-(def %renamed
-  (fn (_ text named)
+; PEOPLE, (NAME . ADDRESS) pairs, as an address list, each name as NAMED makes
+; it.
+(def %listed
+  (fn (_ people named)
     (Str8 join ", "
       (List map
         (fn (_ a) (if (str=? (first a) "") (rest a) (Str8 append (named (first a)) " <" (rest a) ">")))
-        (Message addresses text)))))
+        people))))
 
-; An address list as typed, as a field's value: only the display names are
-; encoded, since an address in an encoded word is none.
+; Address list TEXT with each display name as NAMED makes it.
+(def %renamed (fn (_ text named) (%listed (Message addresses text) named)))
+
+; PEOPLE, (NAME . ADDRESS) pairs, as a field's value: only the display names
+; are encoded, since an address in an encoded word is none.
+(def compose-addresses
+  (fn (_ people)
+    (%listed people (fn (_ n) (if (%ascii? n) (%display n) (Message encode-words n))))))
+
+; An address list as typed, as a field's value.
 (def %list->field
-  (fn (_ text)
-    (if (%ascii? text) text
-      (%renamed text (fn (_ n) (if (%ascii? n) (%display n) (Message encode-words n)))))))
+  (fn (_ text) (if (%ascii? text) text (compose-addresses (Message addresses text)))))
 
 ; A field's address list as it is edited.
 (def %field->list
@@ -109,6 +116,7 @@
   cols     ; the columns it is laid out to
   saved    ; the message as it was made or kept last
   draft    ; its entry in Drafts, or nil
+  answers  ; what the client knows the message it replies to by, or nil
 
   (static
     (method editable? (self (param text STRING "A message"))
@@ -128,7 +136,7 @@
         (new-from self
           (list 'lines (List map (fn (_ n) (Line make 'compose (%value m n) ())) %names)
                 'others (List filter (fn (_ p) (not (%own? (first p) (List append %names %remade)))) (Message fields m))
-                'body body 'at 0 'cols cols 'saved "" 'draft ()
+                'body body 'at 0 'cols cols 'saved "" 'draft () 'answers ()
                 'window (Window make "" (Page text body cols)))))
       (f kept! ())
       f))
@@ -144,6 +152,18 @@
   (method draft (self)
     (doc "The entry it has in Drafts, or nil." (returns ANY "An entry or nil"))
     (field 'draft))
+
+  (method answers (self)
+    (doc "What answers! was given, or nil." (returns ANY "The message it replies to, or nil"))
+    (field 'answers))
+
+  (method answers! (self (param what ANY "What the client knows the message by"))
+    (doc "Make it a reply to WHAT, the keys on the text: whom it goes to is filled in."
+      (returns ANY "nil")
+      (example "(let ((f (Compose make \"To: a@b\\n\\n\" 40))) (f answers! 'm) (list (f answers) (f typing?)))" "('m #f)"))
+    (set-field! 'answers what)
+    (set-field! 'at %text-at)
+    ())
 
   (method saved (self)
     (doc "The message as it was when it was made or kept last." (returns STRING "The message"))
@@ -268,4 +288,4 @@
       ((%is? key (list "G" 'end)) (do (Window go w (Page count (Window page w)) n) ()))
       (#t ()))))
 
-(provide mail-client/compose Compose)
+(provide mail-client/compose Compose compose-addresses)

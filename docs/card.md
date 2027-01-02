@@ -65,6 +65,8 @@ x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 | `]`, `[`, `1`-`9`      | the next, the previous, that tab                 |
 | `x`                    | close the tab; the folder view stays             |
 | `c`                    | write a message, in a tab                        |
+| `r`, `R`               | reply; reply to everybody it went to             |
+| `f`                    | forward the text, not the files                  |
 | `?`                    | the keys                                         |
 | `Ctrl-L`               | draw the screen again                            |
 | `q` `Ctrl-C`           | quit; asks when a message is not kept            |
@@ -82,14 +84,15 @@ x -l mail-client -- --send --config /no /dev/null; echo $? -> 1
 
 | Message                | Is                                               |
 |------------------------|--------------------------------------------------|
-| opened                 | marked seen                                      |
+| opened, or answered    | marked seen                                      |
+| a reply to it sent     | marked replied                                   |
 | in the preview         | left as it is                                    |
 
 ## Differs
 
 | From a mail client     | The README's                                     |
 |------------------------|--------------------------------------------------|
-| writing a message      | plain text, with vi; no reply, forward or files yet |
+| writing a message      | plain text, with vi; no files                    |
 | sending                | to one submission server; no outbox, no retry    |
 | fetching               | not yet: a local Maildir only                    |
 
