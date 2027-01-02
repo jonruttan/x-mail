@@ -35,6 +35,8 @@
       "## Writing"
       ""
       "- `c`: a new message, in a tab; `Enter` on one in Drafts: go on with it"
+      "- `r`: reply to the message selected or open; `R`: to everybody it went to"
+      "- `f`: forward its text; its files stay behind"
       "- `Tab` `Enter` `Down`: the next line, then the text; `Up`: the line before"
       "- `Esc`: from a line to the text"
       ""

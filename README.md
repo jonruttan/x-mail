@@ -45,6 +45,17 @@ it out of `Drafts`. A draft with more in it than plain text in UTF-8 or ASCII
 is only shown. `q` asks before messages not kept are lost. When the input ends
 or the client fails, they are kept in `Drafts`.
 
+`r` replies to the message selected or open, and `R` to everybody it went to:
+a form with the recipients and subject filled in, the text quoted with `> `,
+in the same thread. A reply goes to the message's Reply-To, else its From.
+`R` puts its other To and Cc addresses in Cc, less the address in the
+settings' `from`, and a reply to a message from that address goes where the
+message went. When the reply is sent, the message is marked replied. A reply
+closed and opened again from `Drafts` no longer marks it.
+
+`f` forwards the message's text under its From, Date, Subject, To and Cc. Its
+files are named in the text and not sent.
+
 A message goes with the settings below. When it cannot be sent, the line at
 the bottom says why and the message stays as it was. Where the settings have a
 `user` and no `password-command`, the client leaves the screen to ask for the
